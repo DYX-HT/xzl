@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<title>翻牌消除 3行4列固定布局修复</title>
+<style>
+  body{margin:0;background:#e7d4ac;font-family:sans-serif;padding:10px;}
+  canvas{background:#cdb98e;border-radius:14px;display:block;box-shadow:0 4px 10px rgba(0,0,0,.18);}
+  button{font-size:14px;padding:6px 10px;margin-right:8px;}
+  #d{color:#b00;font-size:13px;margin-top:8px;min-height:18px;}
+</style>
+</head>
+<body>
+
+<canvas id="cv" width="360" height="460"></canvas>
+<button onclick="testDraw()">测试画图形</button>
+<button onclick="rebuild()">重开</button>
+<div id="d"></div>
+
+<script>
+(function(){
+  var cv=document.getElementById("cv");
+  var g=cv.getContext("2d");
+  var W=cv.width,H=cv.height;
+  var msg=document.getElementById("d");
+
+  // 卡片尺寸、间距
+  var CARD_SIZE = 46;
+  var GAP = 10;
+  // 3行4列，每层固定4张，总共3层12张卡片（6组成对）
+  var LAYER_COUNT = 3;
+  var PER_LAYER = 4;
+
+  var cards = [];
+  var selected = [];
+  var score = 0;
+  var isWin = false;
+
+  // 6组不同图案（刚好12张卡片，6对）
+  const colors = ["#e53935","#1e88e5","#43a047","#fdd835","#8e24aa","#fb8c00"];
+  const shapeIds = ["c0","c1","c2","c3","c4","c5"];
+
+  function logErr(e){ msg.textContent="错误: "+(e&&e.message?e.message:String(e)); }
+
+  // 洗牌
+  function shuffle(arr){
+    let a = [...arr];
+    for(let i = a.length - 1; i > 0; i--){
+      let j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  // 初始化游戏面板
+  function rebuild(){
+    try{
+      cards = [];
+      selected = [];
+      score = 0;
+      isWin = false;
+      msg.textContent = "";
+
+      // 生成6对卡牌
+      let pool = [];
+      for(let i=0; i<6; i++){
+        pool.push({sid: shapeIds[i], color: colors[i]});
+        pool.push({sid: shapeIds[i], color: colors[i]});
+      }
+      pool = shuffle(pool);
+
+      // 计算整体居中X起点
+      let totalWidth = PER_LAYER * CARD_SIZE + (PER_LAYER - 1) * GAP;
+      let startX = (W - totalWidth) / 2;
+      let startY = 60;
+
+      // 循环3层，每层4张卡片
+      let idx = 0;
+      for(let layer = 0; layer < LAYER_COUNT; layer++){
+        for(let col = 0; col < PER_LAYER; col++){
+          // X坐标：横向4列均分
+          let x = startX + col * (CARD_SIZE + GAP) + CARD_SIZE/2;
+          // Y坐标：每层向下偏移，层级越高（越上层）Y越大，实现堆叠效果
+          let y = startY + layer * 4 + layer * (CARD_SIZE + GAP);
+
+          cards.push({
+            data: pool[idx++],
+            cx: x,
+            cy: y,
+            layer: layer, // 0底层，2顶层
+            open: false,
+            removed: false
+          });
+        }
+      }
+
+      draw();
+    }catch(e){logErr(e);}
+  }
+
+  // 圆角矩形绘制工具
+  function roundRect(x, y, w, h, r){
+    g.beginPath();
+    g.moveTo(x+r, y);
+    g.arcTo(x+w, y, x+w, y+h, r);
+    g.arcTo(x+w, y+h, x, y+h, r);
+    g.arcTo(x, y+h, x, y, r);
+    g.arcTo(x, y, x+w, y, r);
+    g.closePath();
+  }
+
+  // 绘制单张卡片内部图案
+  function drawShape(shape, cx, cy){
+    g.save();
+    g.fillStyle = shape.color;
+    g.beginPath();
+    switch(shape.sid){
+      case "c0": // 圆形
+        g.arc(cx, cy, 16, 0, Math.PI*2);
+        break;
+      case "c1": // 三角形
+        g.moveTo(cx, cy-18);
+        g.lineTo(cx+16, cy+14);
+        g.lineTo(cx-16, cy+14);
+        g.closePath();
+        break;
+      case "c2": // 正方形
+        g.rect(cx-15, cy-15, 30, 30);
+        break;
+      case "c3": // 五角星
+        g.moveTo(cx, cy-18);
+        g.lineTo(cx+6, cy-7);
+        g.lineTo(cx+18, cy-4);
+        g.lineTo(cx+9, cy+5);
+        g.lineTo(cx+12, cy+18);
+        g.lineTo(cx, cy+12);
+        g.lineTo(cx-12, cy+18);
+        g.lineTo(cx-9, cy+5);
+        g.lineTo(cx-18, cy-4);
+        g.lineTo(cx-6, cy-7);
+        g.closePath();
+        break;
+      case "c4": // 五边形
+        g.moveTo(cx, cy-17);
+        g.lineTo(cx+16, cy+5);
+        g.lineTo(cx+10, cy+19);
+        g.lineTo(cx-10, cy+19);
+        g.lineTo(cx-16, cy+5);
+        g.closePath();
+        break;
+      case "c5": // 爱心
+        g.moveTo(cx, cy-15);
+        g.bezierCurveTo(cx+18, cy-15, cx+18, cy+5, cx, cy+18);
+        g.bezierCurveTo(cx-18, cy+5, cx-18, cy-15, cx, cy-15);
+        g.closePath();
+        break;
+    }
+    g.fill();
+    g.restore();
+  }
+
+  // 绘制一张卡片
+  function renderCard(card){
+    if(card.removed) return;
+
+    let isOpen = card.open || selected[0] === card;
+    let left = card.cx - CARD_SIZE/2;
+    let top = card.cy - CARD_SIZE/2;
+
+    // 卡片阴影
+    g.fillStyle = "rgba(0,0,0,0.12)";
+    roundRect(left+2, top+2, CARD_SIZE, CARD_SIZE, 8);
+    g.fill();
+
+    // 卡片背面棕色 / 翻开白色
+    g.fillStyle = isOpen ? "#ffffff" : "#5d4037";
+    roundRect(left, top, CARD_SIZE, CARD_SIZE, 8);
+    g.fill();
+
+    // 边框
+    g.strokeStyle = "#4e342e";
+    g.lineWidth = 1;
+    roundRect(left, top, CARD_SIZE, CARD_SIZE, 8);
+    g.stroke();
+
+    // 翻开后绘制白色内底板 + 图案
+    if(isOpen){
+      g.fillStyle = "#fafafa";
+      roundRect(left+3, top+3, CARD_SIZE-6, CARD_SIZE-6, 6);
+      g.fill();
+      drawShape(card.data, card.cx, card.cy);
+    }
+  }
+
+  // 判断卡片是否被上层遮挡（只有顶层可点击）
+  function isBlocked(card){
+    let r1 = {
+      x1: card.cx - CARD_SIZE/2,
+      y1: card.cy - CARD_SIZE/2,
+      x2: card.cx + CARD_SIZE/2,
+      y2: card.cy + CARD_SIZE/2
+    };
+    // 遍历所有更上层卡片，有重叠就判定遮挡
+    for(let c of cards){
+      if(c.removed || c.layer <= card.layer) continue;
+      let r2 = {
+        x1: c.cx - CARD_SIZE/2,
+        y1: c.cy - CARD_SIZE/2,
+        x2: c.cx + CARD_SIZE/2,
+        y2: c.cy + CARD_SIZE/2
+      };
+      // 矩形碰撞检测
+      let overlap = !(r1.x2 < r2.x1 || r1.x1 > r2.x2 || r1.y2 < r2.y1 || r1.y1 > r2.y2);
+      if(overlap) return true;
+    }
+    return false;
+  }
+
+  // 全局画布重绘
+  function draw(){
+    g.clearRect(0, 0, W, H);
+
+    // 绘制顺序：先底层layer0 → layer1 → 最后顶层layer2（顶层压在最上面）
+    for(let l=0; l<LAYER_COUNT; l++){
+      cards.filter(c => c.layer === l).forEach(item => renderCard(item));
+    }
+
+    // 左上角得分文字
+    g.fillStyle = "#4e342e";
+    g.font = "20px sans-serif";
+    g.textAlign = "left";
+    g.fillText(`得分 ${score}`, 12, 32);
+
+    if(isWin){
+      g.fillText("全部消除！点击重开", 160, 32);
+    }
+  }
+
+  // 画布点击事件
+  cv.onclick = function(e){
+    if(isWin){
+      rebuild();
+      return;
+    }
+    let rect = cv.getBoundingClientRect();
+    let mx = (e.clientX - rect.left) * (W / rect.width);
+    let my = (e.clientY - rect.top) * (H / rect.height);
+
+    // 倒序遍历，优先命中顶层卡片
+    for(let i = cards.length - 1; i >= 0; i--){
+      let c = cards[i];
+      if(c.removed) continue;
+      if(isBlocked(c)) continue; // 被挡住不能点
+
+      // 点击范围判断
+      if(Math.abs(mx - c.cx) < CARD_SIZE/2 && Math.abs(my - c.cy) < CARD_SIZE/2){
+        c.open = true;
+
+        if(selected.length === 1){
+          // 已有选中卡片，判断是否配对
+          let prev = selected[0];
+          if(prev !== c && prev.data.sid === c.data.sid){
+            // 配对成功消除
+            prev.removed = true;
+            c.removed = true;
+            score += 10;
+            selected = [];
+            // 检查是否全部通关
+            let allClear = cards.every(item => item.removed);
+            if(allClear) isWin = true;
+          }else{
+            // 不匹配，关闭上一张，选中当前
+            prev.open = false;
+            selected = [c];
+          }
+        }else{
+          // 第一次选中
+          selected = [c];
+        }
+        draw();
+        break;
+      }
+    }
+  };
+
+  // 测试绘图按钮
+  window.testDraw = function(){
+    g.clearRect(0,0,W,H);
+    g.fillStyle="red";
+    roundRect(20,60,80,80,6);g.fill();
+    g.fillStyle="blue";
+    g.beginPath();g.arc(170,100,35,0,Math.PI*2);g.fill();
+    g.fillStyle="#4e342e";
+    g.font="15px sans-serif";
+    g.fillText("测试图形正常",10,24);
+  };
+
+  window.rebuild = rebuild;
+
+  // 页面加载初始化
+  rebuild();
+})();
+</script>
+</body>
+</html>
